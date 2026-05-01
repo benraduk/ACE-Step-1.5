@@ -118,32 +118,14 @@ class InitServiceSetupMixin:
         use_mlx_dit: bool,
         mlx_compile_requested: bool,
     ) -> Tuple[str, str]:
-        """Initialize MLX DiT/VAE integrations and return status labels."""
-        mlx_dit_status = "Disabled"
-        if use_mlx_dit and device in ("mps", "cpu"):
-            mlx_ok = self._init_mlx_dit(compile_model=mlx_compile_requested)
-            if mlx_ok:
-                mlx_dit_status = (
-                    "Active (native MLX, mx.compile)"
-                    if mlx_compile_requested
-                    else "Active (native MLX)"
-                )
-            else:
-                mlx_dit_status = "Unavailable (PyTorch fallback)"
-        elif not use_mlx_dit:
-            mlx_dit_status = "Disabled by user"
-            self.mlx_decoder = None
-            self.use_mlx_dit = False
+        """Disable MLX integrations in the API-only CUDA runtime."""
 
-        mlx_vae_status = "Disabled"
-        if device in ("mps", "cpu"):
-            mlx_vae_ok = self._init_mlx_vae()
-            mlx_vae_status = "Active (native MLX)" if mlx_vae_ok else "Unavailable (PyTorch fallback)"
-        else:
-            self.mlx_vae = None
-            self.use_mlx_vae = False
-
-        return mlx_dit_status, mlx_vae_status
+        del device, use_mlx_dit, mlx_compile_requested
+        self.mlx_decoder = None
+        self.use_mlx_dit = False
+        self.mlx_vae = None
+        self.use_mlx_vae = False
+        return "Disabled", "Disabled"
 
     @staticmethod
     def _build_initialize_status_message(

@@ -1115,6 +1115,58 @@ class CreateSampleResult:
         return asdict(self)
 
 
+def _create_sample_result_from_metadata(
+    metadata: Dict[str, Any],
+    status: str,
+    instrumental: bool,
+) -> CreateSampleResult:
+    """Convert planner metadata into a CreateSampleResult."""
+
+    caption = metadata.get("caption", "")
+    lyrics = metadata.get("lyrics", "")
+    keyscale = metadata.get("keyscale", "")
+    language = metadata.get("language", metadata.get("vocal_language", ""))
+    timesignature = metadata.get("timesignature", "")
+    is_instrumental = metadata.get("instrumental", instrumental)
+
+    bpm = None
+    bpm_value = metadata.get("bpm")
+    if bpm_value is not None and bpm_value != "N/A" and bpm_value != "":
+        try:
+            bpm = int(bpm_value)
+        except (ValueError, TypeError):
+            pass
+
+    duration = None
+    duration_value = metadata.get("duration")
+    if duration_value is not None and duration_value != "N/A" and duration_value != "":
+        try:
+            duration = float(duration_value)
+        except (ValueError, TypeError):
+            pass
+
+    if keyscale == "N/A":
+        keyscale = ""
+    if language == "N/A":
+        language = ""
+    if timesignature == "N/A":
+        timesignature = ""
+
+    return CreateSampleResult(
+        caption=caption,
+        lyrics=lyrics,
+        bpm=bpm,
+        duration=duration,
+        keyscale=keyscale,
+        language=language,
+        timesignature=timesignature,
+        instrumental=is_instrumental,
+        status_message=status,
+        success=True,
+        error=None,
+    )
+
+
 def create_sample(
     llm_handler,
     query: str,
@@ -1161,6 +1213,33 @@ def create_sample(
         ...     print(f"Lyrics: {result.lyrics}")
         ...     print(f"BPM: {result.bpm}")
     """
+    from acestep.text_tasks.gemini_sample_planner import (
+        GeminiSamplePlannerError,
+        create_sample_with_gemini,
+        should_use_gemini_sample_planner,
+    )
+
+    if should_use_gemini_sample_planner():
+        try:
+            plan = create_sample_with_gemini(
+                query=query,
+                instrumental=instrumental,
+                vocal_language=vocal_language,
+                temperature=temperature,
+            )
+        except GeminiSamplePlannerError as exc:
+            logger.exception("Gemini sample planning failed")
+            return CreateSampleResult(
+                status_message=f"Gemini sample planning failed: {exc}",
+                success=False,
+                error=str(exc),
+            )
+        return _create_sample_result_from_metadata(
+            plan.metadata,
+            plan.status_message,
+            instrumental,
+        )
+
     # Check if LLM is initialized
     if not llm_handler.llm_initialized:
         return CreateSampleResult(
@@ -1191,53 +1270,7 @@ def create_sample(
                 error=status or "Empty metadata returned",
             )
         
-        # Extract and convert fields
-        caption = metadata.get('caption', '')
-        lyrics = metadata.get('lyrics', '')
-        keyscale = metadata.get('keyscale', '')
-        language = metadata.get('language', metadata.get('vocal_language', ''))
-        timesignature = metadata.get('timesignature', '')
-        is_instrumental = metadata.get('instrumental', instrumental)
-        
-        # Convert BPM to int
-        bpm = None
-        bpm_value = metadata.get('bpm')
-        if bpm_value is not None and bpm_value != 'N/A' and bpm_value != '':
-            try:
-                bpm = int(bpm_value)
-            except (ValueError, TypeError):
-                pass
-        
-        # Convert duration to float
-        duration = None
-        duration_value = metadata.get('duration')
-        if duration_value is not None and duration_value != 'N/A' and duration_value != '':
-            try:
-                duration = float(duration_value)
-            except (ValueError, TypeError):
-                pass
-        
-        # Clean up N/A values
-        if keyscale == 'N/A':
-            keyscale = ''
-        if language == 'N/A':
-            language = ''
-        if timesignature == 'N/A':
-            timesignature = ''
-        
-        return CreateSampleResult(
-            caption=caption,
-            lyrics=lyrics,
-            bpm=bpm,
-            duration=duration,
-            keyscale=keyscale,
-            language=language,
-            timesignature=timesignature,
-            instrumental=is_instrumental,
-            status_message=status,
-            success=True,
-            error=None,
-        )
+        return _create_sample_result_from_metadata(metadata, status, instrumental)
         
     except Exception as e:
         logger.exception("Sample creation failed")

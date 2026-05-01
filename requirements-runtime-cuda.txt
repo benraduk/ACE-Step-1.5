@@ -1,0 +1,26 @@
+# Inference/API runtime dependencies for Linux CUDA containers.
+accelerate>=1.12.0
+diffusers>=0.37.0
+diskcache
+einops>=0.8.1
+fastapi>=0.110.0
+huggingface-hub>=0.36.0
+loguru>=0.7.3
+matplotlib>=3.7.5
+modelscope
+numba>=0.63.1
+peft>=0.18.0
+python-dotenv
+pytorch-wavelets>=1.3.0
+pywavelets>=1.9.0
+requests
+safetensors
+scipy>=1.10.1
+soundfile>=0.13.1
+toml
+torchao>=0.16.0,<0.17.0
+torchcodec>=0.9.1
+transformers>=4.51.0,<4.58.0
+typer-slim>=0.21.1
+uvicorn[standard]>=0.27.0
+vector-quantize-pytorch>=1.27.15

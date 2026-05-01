@@ -23,6 +23,8 @@ async def run_one_job_runtime(
     map_status: Callable[[str], str],
     result_key_prefix: str,
     result_expire_seconds: int,
+    persist_job_success_fn: Callable[..., Any] | None = None,
+    persist_job_failure_fn: Callable[..., Any] | None = None,
     log_fn: Callable[[str], None] = print,
 ) -> None:
     """Execute one queued job end-to-end with success/failure cache updates.
@@ -38,6 +40,8 @@ async def run_one_job_runtime(
         build_blocking_result_fn: Blocking generation callback.
         update_progress_job_cache_fn: Local cache progress updater.
         update_terminal_job_cache_fn: Local cache terminal updater.
+        persist_job_success_fn: Optional success persistence hook.
+        persist_job_failure_fn: Optional failure persistence hook.
         map_status: Status mapping callback.
         result_key_prefix: Result key namespace prefix.
         result_expire_seconds: Result cache expiration window.
@@ -75,6 +79,10 @@ async def run_one_job_runtime(
     try:
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(executor, _blocking_generate)
+        if persist_job_success_fn is not None:
+            persisted = persist_job_success_fn(job_id=job_id, req=req, result=result)
+            if persisted:
+                result["storage"] = persisted
         job_store.mark_succeeded(job_id, result)
         update_terminal_job_cache_fn(
             app_state=app_state,
@@ -90,6 +98,8 @@ async def run_one_job_runtime(
         error_traceback = traceback.format_exc()
         log_fn(f"[API Server] Job {job_id} FAILED: {exc}")
         log_fn(f"[API Server] Traceback:\n{error_traceback}")
+        if persist_job_failure_fn is not None:
+            persist_job_failure_fn(job_id=job_id, req=req, error=error_traceback)
         job_store.mark_failed(job_id, error_traceback)
         update_terminal_job_cache_fn(
             app_state=app_state,

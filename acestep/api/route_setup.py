@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import FastAPI
@@ -10,14 +9,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from acestep.api.http.audio_route import register_audio_route
-from acestep.api.http.lora_routes import register_lora_routes
 from acestep.api.http.model_service_routes import register_model_service_routes
 from acestep.api.http.query_result_route import register_query_result_route
 from acestep.api.http.reinitialize_route import register_reinitialize_route
 from acestep.api.http.release_task_route import register_release_task_route
-from acestep.api.http.sample_format_routes import register_sample_format_routes
-from acestep.api.train_api_service import register_training_api_routes
-from acestep.openrouter_adapter import create_openrouter_router
+from acestep.api.runtime_profile import ApiRuntimeProfile, get_api_runtime_profile
 
 
 def configure_api_routes(
@@ -50,15 +46,12 @@ def configure_api_routes(
     result_key_prefix: str,
     task_timeout_seconds: int,
     log_buffer: Any,
-    runtime_start_tensorboard: Callable[..., Any],
-    runtime_stop_tensorboard: Callable[..., Any],
-    runtime_temporary_llm_model: Callable[..., Any],
-    runtime_atomic_write_json: Callable[..., Any],
-    runtime_append_jsonl: Callable[..., Any],
     create_sample: Callable[..., Any] = None,
+    runtime_profile: ApiRuntimeProfile | None = None,
 ) -> None:
     """Configure middleware, compatibility router, and all API route modules."""
 
+    runtime_profile = runtime_profile or get_api_runtime_profile()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["null", "http://localhost", "http://127.0.0.1"],
@@ -66,9 +59,6 @@ def configure_api_routes(
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization"],
     )
-
-    openrouter_router = create_openrouter_router(lambda: app.state)
-    app.include_router(openrouter_router)
 
     register_model_service_routes(
         app=app,
@@ -83,51 +73,38 @@ def configure_api_routes(
         env_bool=env_bool,
     )
 
-    register_sample_format_routes(
-        app=app,
-        verify_token_from_request=verify_token_from_request,
-        wrap_response=wrap_response,
-        simple_example_data=simple_example_data,
-        custom_example_data=custom_example_data,
-        format_sample=format_sample,
-        get_project_root=get_project_root,
-        get_model_name=get_model_name,
-        ensure_model_downloaded=ensure_model_downloaded,
-        env_bool=env_bool,
-        to_int=to_int,
-        to_float=to_float,
-        create_sample_fn=create_sample,
-    )
+    if runtime_profile.sample_helpers:
+        from acestep.api.http.sample_format_routes import register_sample_format_routes
 
-    register_lora_routes(app=app, verify_api_key=verify_api_key, wrap_response=wrap_response)
-
-    register_reinitialize_route(
-        app=app,
-        verify_api_key=verify_api_key,
-        wrap_response=wrap_response,
-        env_bool=env_bool,
-        get_project_root=get_project_root,
-    )
-
-    register_training_api_routes(
-        app=app,
-        verify_api_key=verify_api_key,
-        wrap_response=wrap_response,
-        start_tensorboard=partial(
-            runtime_start_tensorboard,
-            stop_tensorboard_fn=runtime_stop_tensorboard,
-        ),
-        stop_tensorboard=runtime_stop_tensorboard,
-        temporary_llm_model=partial(
-            runtime_temporary_llm_model,
+        register_sample_format_routes(
+            app=app,
+            verify_token_from_request=verify_token_from_request,
+            wrap_response=wrap_response,
+            simple_example_data=simple_example_data,
+            custom_example_data=custom_example_data,
+            format_sample=format_sample,
             get_project_root=get_project_root,
             get_model_name=get_model_name,
             ensure_model_downloaded=ensure_model_downloaded,
             env_bool=env_bool,
-        ),
-        atomic_write_json=runtime_atomic_write_json,
-        append_jsonl=runtime_append_jsonl,
-    )
+            to_int=to_int,
+            to_float=to_float,
+            create_sample_fn=create_sample,
+        )
+
+    if runtime_profile.lora:
+        from acestep.api.http.lora_routes import register_lora_routes
+
+        register_lora_routes(app=app, verify_api_key=verify_api_key, wrap_response=wrap_response)
+
+    if runtime_profile.reinitialize:
+        register_reinitialize_route(
+            app=app,
+            verify_api_key=verify_api_key,
+            wrap_response=wrap_response,
+            env_bool=env_bool,
+            get_project_root=get_project_root,
+        )
 
     register_audio_route(app=app, verify_api_key=verify_api_key)
 

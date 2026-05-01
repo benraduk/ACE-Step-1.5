@@ -1,7 +1,4 @@
-# =============================================================================
-# .dockerignore — ACE-Step 1.5
-# Keep Docker build context small by excluding large / unnecessary files.
-# =============================================================================
+# Keep Docker build context small for the API-only CUDA runtime.
 
 # Version control
 .git
@@ -16,6 +13,7 @@ checkpoints/
 
 # Generated outputs
 gradio_outputs/
+.cache/
 
 # Python artifacts
 __pycache__/
@@ -45,19 +43,13 @@ docker-compose*
 .DS_Store
 Thumbs.db
 
-# CI/CD
-.github/
-
-# Large docs / assets not needed at runtime
-docs/pics/
-
 # UV lock file (deps are installed explicitly in Dockerfile)
 uv.lock
 
-# Windows scripts (not needed on Jetson ARM64)
+# Local shell scripts are not needed in the runtime image.
 *.bat
 *.ps1
 
-# nano-vllm build artifacts (not used on Jetson)
+# nano-vllm build artifacts
 acestep/third_parts/nano-vllm/build/
 acestep/third_parts/nano-vllm/nano_vllm.egg-info/

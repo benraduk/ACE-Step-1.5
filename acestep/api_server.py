@@ -15,14 +15,12 @@ NOTE:
 
 from __future__ import annotations
 
-import glob
-import json
 import os
 import sys
 import time
 import urllib.parse
 from contextlib import asynccontextmanager
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from loguru import logger
 
 try:
@@ -31,12 +29,11 @@ except ImportError:  # Optional dependency
     load_dotenv = None  # type: ignore
 
 from fastapi import FastAPI
-from acestep.api.train_api_service import (
-    initialize_training_state,
-)
+from acestep.api.generation_info import build_generation_info
 from acestep.api.jobs.store import _JobStore
 from acestep.api.log_capture import install_log_capture
 from acestep.api.route_setup import configure_api_routes
+from acestep.api.runtime_profile import get_api_runtime_profile
 from acestep.api.server_cli import run_api_server_main
 from acestep.api.lifespan_runtime import initialize_lifespan_runtime
 from acestep.api.job_blocking_generation import run_blocking_generate
@@ -73,16 +70,10 @@ from acestep.api.http.release_task_param_parser import (
     _to_float as _request_to_float,
     _to_int as _request_to_int,
 )
-from acestep.api.runtime_helpers import (
-    append_jsonl as _runtime_append_jsonl,
-    atomic_write_json as _runtime_atomic_write_json,
-    start_tensorboard as _runtime_start_tensorboard,
-    stop_tensorboard as _runtime_stop_tensorboard,
-    temporary_llm_model as _runtime_temporary_llm_model,
-)
 from acestep.api.model_download import (
     ensure_model_downloaded as _ensure_model_downloaded,
 )
+from acestep.api.persistence import build_job_persistence, request_to_payload
 
 from acestep.handler import AceStepHandler
 from acestep.llm_inference import LLMHandler
@@ -95,7 +86,6 @@ from acestep.inference import (
     create_sample,
     format_sample,
 )
-from acestep.ui.gradio.events.results_handlers import _build_generation_info
 
 def _get_project_root() -> str:
     current_file = os.path.abspath(__file__)
@@ -128,36 +118,6 @@ def _wrap_response(data: Any, code: int = 200, error: Optional[str] = None) -> D
     }
 
 
-# =============================================================================
-# Example Data for Random Sample
-# =============================================================================
-
-SIMPLE_MODE_EXAMPLES_DIR = os.path.join(_get_project_root(), "examples", "simple_mode")
-CUSTOM_MODE_EXAMPLES_DIR = os.path.join(_get_project_root(), "examples", "text2music")
-
-
-def _load_all_examples(sample_mode: str = "simple_mode") -> List[Dict[str, Any]]:
-    """Load all example data files from the examples directory."""
-    examples = []
-    examples_dir = SIMPLE_MODE_EXAMPLES_DIR if sample_mode == "simple_mode" else CUSTOM_MODE_EXAMPLES_DIR
-    pattern = os.path.join(examples_dir, "example_*.json")
-
-    for filepath in glob.glob(pattern):
-        try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                examples.append(data)
-        except Exception as e:
-            print(f"[API Server] Failed to load example file {filepath}: {e}")
-
-    return examples
-
-
-# Pre-load example data at module load time
-SIMPLE_EXAMPLE_DATA: List[Dict[str, Any]] = _load_all_examples(sample_mode="simple_mode")
-CUSTOM_EXAMPLE_DATA: List[Dict[str, Any]] = _load_all_examples(sample_mode="custom_mode")
-
-
 _project_env_loaded = False
 
 
@@ -186,6 +146,8 @@ sys.stderr = _stderr_proxy
 
 def create_app() -> FastAPI:
     store = _JobStore()
+    runtime_profile = get_api_runtime_profile()
+    persistence = build_job_persistence()
 
     # API Key authentication (from environment variable)
     api_key = os.getenv("ACESTEP_API_KEY", None)
@@ -215,7 +177,7 @@ def create_app() -> FastAPI:
             avg_window=AVG_WINDOW,
             initial_avg_job_seconds=INITIAL_AVG_JOB_SECONDS,
             get_project_root=_get_project_root,
-            initialize_training_state_fn=initialize_training_state,
+            initialize_training_state_fn=lambda app: None,
             ace_handler_cls=AceStepHandler,
             llm_handler_cls=LLMHandler,
         )
@@ -257,7 +219,7 @@ def create_app() -> FastAPI:
                     generate_music_fn=generate_music,
                     default_dit_instruction=DEFAULT_DIT_INSTRUCTION,
                     task_instructions=TASK_INSTRUCTIONS,
-                    build_generation_info_fn=_build_generation_info,
+                    build_generation_info_fn=build_generation_info,
                     path_to_audio_url_fn=_path_to_audio_url,
                     log_fn=print,
                 )
@@ -276,11 +238,29 @@ def create_app() -> FastAPI:
                 map_status=_map_status,
                 result_key_prefix=RESULT_KEY_PREFIX,
                 result_expire_seconds=RESULT_EXPIRE_SECONDS,
+                persist_job_success_fn=_persist_job_success,
+                persist_job_failure_fn=_persist_job_failure,
                 log_fn=print,
             )
 
         async def _cleanup_job_temp_files_for_job(job_id: str) -> None:
             await _cleanup_job_temp_files_state(app.state, job_id)
+
+        def _persist_job_success(job_id: str, req: GenerateMusicRequest, result: dict[str, Any]):
+            persisted = persistence.persist_success(
+                job_id=job_id,
+                request_payload=request_to_payload(req),
+                result=result,
+            )
+            return persisted.__dict__ if persisted else None
+
+        def _persist_job_failure(job_id: str, req: GenerateMusicRequest, error: str):
+            persisted = persistence.persist_failure(
+                job_id=job_id,
+                request_payload=request_to_payload(req),
+                error=error,
+            )
+            return persisted.__dict__ if persisted else None
 
         workers, cleanup_task = start_worker_tasks(
             app_state=app.state,
@@ -326,8 +306,8 @@ def create_app() -> FastAPI:
         get_model_name=_get_model_name,
         ensure_model_downloaded=_ensure_model_downloaded,
         env_bool=_env_bool,
-        simple_example_data=SIMPLE_EXAMPLE_DATA,
-        custom_example_data=CUSTOM_EXAMPLE_DATA,
+        simple_example_data=[],
+        custom_example_data=[],
         format_sample=format_sample,
         to_int=_request_to_int,
         to_float=_request_to_float,
@@ -343,12 +323,8 @@ def create_app() -> FastAPI:
         result_key_prefix=RESULT_KEY_PREFIX,
         task_timeout_seconds=TASK_TIMEOUT_SECONDS,
         log_buffer=log_buffer,
-        runtime_start_tensorboard=_runtime_start_tensorboard,
-        runtime_stop_tensorboard=_runtime_stop_tensorboard,
-        runtime_temporary_llm_model=_runtime_temporary_llm_model,
-        runtime_atomic_write_json=_runtime_atomic_write_json,
-        runtime_append_jsonl=_runtime_append_jsonl,
         create_sample=create_sample,
+        runtime_profile=runtime_profile,
     )
 
     return app
