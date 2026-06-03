@@ -31,6 +31,7 @@ from acestep.gpu_config import get_lm_gpu_memory_ratio, get_gpu_memory_gb, get_l
 # vLLM's KV cache allocator adapts to available memory, so we only need a
 # basic sanity check — not a hard total-VRAM gate.
 VRAM_SAFE_FREE_GB = 2.0
+DEFAULT_UNDERSTAND_MAX_TOKENS = 1200
 
 
 def _warn_if_prerelease_python():
@@ -286,6 +287,13 @@ class LLMHandler:
             # upper bound derived from DURATION_MAX so that generation cannot
             # produce more audio codes than the downstream DiT can handle.
             duration_cap = DURATION_MAX * 5 + 500  # codes + metadata buffer
+            if generation_phase == "understand":
+                env_cap = os.getenv("ACESTEP_UNDERSTAND_MAX_TOKENS", "").strip()
+                try:
+                    understand_cap = int(env_cap) if env_cap else DEFAULT_UNDERSTAND_MAX_TOKENS
+                except ValueError:
+                    understand_cap = DEFAULT_UNDERSTAND_MAX_TOKENS
+                duration_cap = min(duration_cap, max(256, understand_cap))
             if fallback_max is not None:
                 max_new_tokens = min(fallback_max, duration_cap)
             else:

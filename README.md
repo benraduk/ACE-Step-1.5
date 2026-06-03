@@ -34,6 +34,13 @@ acestep --port 7861
 Open `http://127.0.0.1:7861`. Use a different port if another local UI is
 already running.
 
+If Simple mode appears stuck at the prompt expansion step, lower the local 5Hz
+LM planner budget:
+
+```env
+ACESTEP_UNDERSTAND_MAX_TOKENS=800
+```
+
 The production API profile exposes:
 
 - `GET /health`

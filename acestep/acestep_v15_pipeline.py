@@ -141,6 +141,15 @@ def _resolve_startup_lm_backend(requested_backend: str | None, gpu_config) -> st
     return resolved_backend
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    """Return a boolean environment flag using common truthy values."""
+
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
 def main():
     """Main entry function"""
     import argparse
@@ -162,6 +171,7 @@ def main():
         and gpu_memory_gb < VRAM_AUTO_OFFLOAD_THRESHOLD_GB
     )
     _default_backend = gpu_config.recommended_backend
+    _default_init_service = not _env_bool("ACESTEP_NO_INIT", False)
 
     # Print GPU configuration info
     print(f"\n{'=' * 60}")
@@ -261,8 +271,11 @@ def main():
     parser.add_argument(
         "--init_service",
         type=lambda x: x.lower() in ["true", "1", "yes"],
-        default=False,
-        help="Initialize service on startup (default: False)",
+        default=_default_init_service,
+        help=(
+            "Initialize service on startup "
+            f"(default: {_default_init_service}; set ACESTEP_NO_INIT=true for lazy startup)"
+        ),
     )
     parser.add_argument(
         "--checkpoint",

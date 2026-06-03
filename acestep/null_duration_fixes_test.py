@@ -9,6 +9,7 @@ Covers:
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 try:
     import torch
@@ -69,6 +70,19 @@ class ComputeMaxNewTokensCapTests(unittest.TestCase):
         tokens = h._compute_max_new_tokens(target_duration=30.0, generation_phase="codes")
         # 30s * 5 codes/s + 10 buffer = 160
         self.assertEqual(tokens, 160)
+
+    def test_understand_without_duration_uses_planner_cap(self):
+        """Simple/understand planner should not consume the full model context."""
+        h = self._handler(max_model_len=100_000)
+        tokens = h._compute_max_new_tokens(target_duration=None, generation_phase="understand")
+        self.assertEqual(tokens, 1200)
+
+    def test_understand_cap_can_be_overridden_by_env(self):
+        """Local validation can tune Simple-mode planner length by environment."""
+        h = self._handler(max_model_len=100_000)
+        with patch.dict("os.environ", {"ACESTEP_UNDERSTAND_MAX_TOKENS": "800"}):
+            tokens = h._compute_max_new_tokens(target_duration=None, generation_phase="understand")
+        self.assertEqual(tokens, 800)
 
 
 # ---------------------------------------------------------------------------
